@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#f5f7fa">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Play Sudoku</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  body {
+    margin: 0; padding: 12px;
+    background: #f5f7fa;
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; color: #141414;
+  }
+  .container { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; }
+  .top-bar { width: 100%; display: flex; gap: 8px; margin-bottom: 12px; }
+  select, .top-btn {
+    height: 38px; border-radius: 5px; border: 1px solid #b8c4d4;
+    font-size: 14px; font-weight: 600; color: #1e293b;
+    background: linear-gradient(to bottom, #ffffff, #e6eef8);
+    padding: 0 10px; cursor: pointer;
+  }
+  select { flex: 1; background: #ffffff; font-weight: 500; }
+  .top-btn:active { background: #d0e1f5; }
+  .grid {
+    width: 100%; aspect-ratio: 1 / 1;
+    display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr);
+    border: 2.5px solid #000000;
+    background: #ffffff;
+  }
+  .cell {
+    border: 0.5px solid #aaaaaa;
+    display: flex; align-items: center; justify-content: center;
+    font-size: clamp(18px, 5.5vw, 24px);
+    font-weight: 700;
+    cursor: pointer;
+    background: #ffffff;
+  }
+  .cell[data-col="2"], .cell[data-col="5"] { border-right: 2.5px solid #000000; }
+  .cell[data-row="2"], .cell[data-row="5"] { border-bottom: 2.5px solid #000000; }
+  .cell.given { background: #ebeef2; color: #141414; }
+  .cell.user-ok { color: #0066cc; }
+  .cell.user-err { color: #c81e1e; }
+  .cell.selected { background: #fff3bf !important; }
+  .helper-bar {
+    margin: 12px 0;
+    font-size: 15px; font-weight: 700;
+    color: #1e3c6e; text-align: center;
+    min-height: 22px;
+  }
+  .keypad {
+    width: 100%;
+    display: grid; grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+  }
+  .key-btn {
+    aspect-ratio: 1 / 1;
+    border-radius: 7px;
+    border: 1px solid #7aa7d9;
+    background: linear-gradient(to bottom, #d6ebff, #9ecbff);
+    color: #141414;
+    font-size: 22px; font-weight: 700;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .key-btn:active:not(:disabled) { background: #85bdf8; transform: scale(0.97); }
+  .key-btn:disabled {
+    background: #e2e8f0; border-color: #cbd5e1; color: #94a3b8;
+    cursor: default; box-shadow: none;
+  }
+  .key-btn.clear-btn { font-size: 15px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="top-bar">
+    <select id="selDiff">
+      <option value="Novice">Difficulty: Novice</option>
+      <option value="Easy" selected>Difficulty: Easy</option>
+      <option value="Hard">Difficulty: Hard</option>
+      <option value="Very Hard">Difficulty: Very Hard</option>
+    </select>
+    <button class="top-btn" onclick="newPuzzle()">New Puzzle</button>
+    <button class="top-btn" onclick="resetPuzzle()">Reset</button>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="helper-bar" id="lblAvailable">Tap any white cell to see available numbers</div>
+  <div class="keypad" id="keypad"></div>
+</div>
+<script>
+  const STORAGE_KEY = "ray_play_sudoku_v1";
+  let startGrid = "";
+  let solGrid = "";
+  let currentGrid = [];
+  let activeCell = -1;
+
+  const gridEl = document.getElementById("grid");
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.dataset.idx = i;
+    cell.dataset.row = Math.floor(i / 9);
+    cell.dataset.col = i % 9;
+    cell.onclick = () => selectCell(i);
+    gridEl.appendChild(cell);
+  }
+
+  const keypadEl = document.getElementById("keypad");
+  for (let n = 1; n <= 9; n++) {
+    const btn = document.createElement("button");
+    btn.className = "key-btn";
+    btn.id = "btnNum" + n;
+    btn.textContent = n;
+    btn.onclick = () => enterNumber(n);
+    keypadEl.appendChild(btn);
+  }
+  const clearBtn = document.createElement("button");
+  clearBtn.className = "key-btn clear-btn";
+  clearBtn.id = "btnClear";
+  clearBtn.textContent = "Clear";
+  clearBtn.onclick = () => enterNumber(0);
+  keypadEl.appendChild(clearBtn);
+
+  function generateSudoku(difficulty) {
+    const board = Array(81).fill(0);
+    fillBoard(board);
+    const solution = board.join("");
+    const blanksMap = { "Novice": 32, "Easy": 40, "Hard": 48, "Very Hard": 54 };
+    let targetBlanks = blanksMap[difficulty] || 40;
+    const indices = [...Array(81).keys()].sort(() => Math.random() - 0.5);
+    let removed = 0;
+    for (let idx of indices) {
+      if (removed >= targetBlanks) break;
+      const backup = board[idx];
+      board[idx] = 0;
+      if (countSolutions([...board], 2) === 1) {
+        removed++;
+      } else {
+        board[idx] = backup;
+      }
+    }
+    return { start: board.join(""), sol: solution };
+  }
+
+  function isValid(board, idx, num) {
+    const r = Math.floor(idx / 9), c = idx % 9;
+    const br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+    for (let i = 0; i < 9; i++) {
+      if (board[r * 9 + i] === num) return false;
+      if (board[i * 9 + c] === num) return false;
+      if (board[(br + Math.floor(i / 3)) * 9 + (bc + (i % 3))] === num) return false;
+    }
+    return true;
+  }
+
+  function fillBoard(board) {
+    const empty = board.indexOf(0);
+    if (empty === -1) return true;
+    const nums = [1,2,3,4,5,6,7,8,9].sort(() => Math.random() - 0.5);
+    for (let n of nums) {
+      if (isValid(board, empty, n)) {
+        board[empty] = n;
+        if (fillBoard(board)) return true;
+        board[empty] = 0;
+      }
+    }
+    return false;
+  }
+
+  function countSolutions(board, limit) {
+    const empty = board.indexOf(0);
+    if (empty === -1) return 1;
+    let count = 0;
+    for (let n = 1; n <= 9; n++) {
+      if (isValid(board, empty, n)) {
+        board[empty] = n;
+        count += countSolutions(board, limit);
+        board[empty] = 0;
+        if (count >= limit) return count;
+      }
+    }
+    return count;
+  }
+
+  function renderBoard() {
+    const cells = gridEl.children;
+    for (let i = 0; i < 81; i++) {
+      const cell = cells[i];
+      const sCh = startGrid[i];
+      const cVal = currentGrid[i];
+      cell.className = "cell";
+      if (i === activeCell) cell.classList.add("selected");
+      if (sCh !== "0") {
+        cell.textContent = sCh;
+        cell.classList.add("given");
+      } else if (cVal !== "0") {
+        cell.textContent = cVal;
+        cell.classList.add(cVal === solGrid[i] ? "user-ok" : "user-err");
+      } else {
+        cell.textContent = "";
+      }
+    }
+    updateAvailableHelper();
+  }
+
+  function selectCell(idx) {
+    activeCell = idx;
+    renderBoard();
+  }
+
+  function enterNumber(num) {
+    if (activeCell < 0 || startGrid[activeCell] !== "0") return;
+    currentGrid[activeCell] = String(num);
+    saveState();
+    renderBoard();
+    if (currentGrid.join("") === solGrid) {
+      setTimeout(() => alert("Congratulations! Puzzle Solved!"), 100);
+    }
+  }
+
+  function updateAvailableHelper() {
+    const lbl = document.getElementById("lblAvailable");
+    const clearBtn = document.getElementById("btnClear");
+    if (activeCell < 0) {
+      lbl.textContent = "Tap any white cell to see available numbers";
+      for (let n = 1; n <= 9; n++) document.getElementById("btnNum" + n).disabled = false;
+      clearBtn.disabled = true;
+      return;
+    }
+    if (startGrid[activeCell] !== "0") {
+      lbl.textContent = "Locked starting number (cannot be changed)";
+      for (let n = 1; n <= 9; n++) document.getElementById("btnNum" + n).disabled = true;
+      clearBtn.disabled = true;
+      return;
+    }
+    const used = Array(10).fill(false);
+    const r = Math.floor(activeCell / 9), c = activeCell % 9;
+    const br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+    for (let i = 0; i < 9; i++) {
+      const checks = [r * 9 + i, i * 9 + c, (br + Math.floor(i / 3)) * 9 + (bc + (i % 3))];
+      for (let idx of checks) {
+        if (idx !== activeCell && currentGrid[idx] !== "0") {
+          used[Number(currentGrid[idx])] = true;
+        }
+      }
+    }
+    const avail = [];
+    for (let n = 1; n <= 9; n++) {
+      document.getElementById("btnNum" + n).disabled = used[n];
+      if (!used[n]) avail.push(n);
+    }
+    clearBtn.disabled = false;
+    lbl.textContent = avail.length === 0
+      ? "No valid numbers left! (Check for a mistake nearby)"
+      : "Available numbers: " + avail.join(", ");
+  }
+
+  function saveState() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      diff: document.getElementById("selDiff").value,
+      start: startGrid,
+      sol: solGrid,
+      cur: currentGrid.join("")
+    }));
+  }
+
+  function newPuzzle() {
+    const diff = document.getElementById("selDiff").value;
+    const p = generateSudoku(diff);
+    startGrid = p.start;
+    solGrid = p.sol;
+    currentGrid = startGrid.split("");
+    activeCell = -1;
+    saveState();
+    renderBoard();
+  }
+
+  function resetPuzzle() {
+    if (!confirm("Clear your progress and restart this puzzle?")) return;
+    currentGrid = startGrid.split("");
+    activeCell = -1;
+    saveState();
+    renderBoard();
+  }
+
+  (function init() {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        if (data.start && data.sol && data.cur && data.start.length === 81) {
+          document.getElementById("selDiff").value = data.diff || "Easy";
+          startGrid = data.start;
+          solGrid = data.sol;
+          currentGrid = data.cur.split("");
+          renderBoard();
+          return;
+        }
+      } catch (e) {}
+    }
+    newPuzzle();
+  })();
+</script>
+</body>
+</html>
+
